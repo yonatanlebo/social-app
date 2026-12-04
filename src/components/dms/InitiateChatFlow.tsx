@@ -32,6 +32,7 @@ import {GroupChatProfileCard} from '#/components/dms/components/GroupChatProfile
 import {ProfileCardSkeleton} from '#/components/dms/components/ProfileCardSkeleton'
 import {UserLabel} from '#/components/dms/components/UserLabel'
 import {UserSearchInput} from '#/components/dms/components/UserSearchInput'
+import {useGroupChatSearch} from '#/components/dms/useGroupChatSearch'
 import {
   canBeAddedToGroup,
   canBeMessaged,
@@ -285,8 +286,25 @@ export function InitiateChatFlow({
     data: results,
     isError,
     isFetching,
+    isPlaceholderData,
   } = useActorAutocompleteQuery(searchText, true, 12)
   const {data: follows} = useProfileFollowsQuery(currentAccount?.did)
+  const {groups: matchingGroups, isLoading: isLoadingGroups} =
+    useGroupChatSearch({
+      searchText,
+      enabled:
+        showRecentConvos &&
+        !!onSelectExistingChat &&
+        chatState === ChatState.NEW_CHAT,
+      isPeopleLoading: isPlaceholderData,
+    })
+  /*
+   * Wait for both people and group chats before showing search results, so
+   * the groups don't pop in above people already on screen. Once there are
+   * results, keep showing them while the next search loads.
+   */
+  const isSearchPending =
+    (isPlaceholderData && !results?.length) || isLoadingGroups
 
   const newGroupChatTitle = l`New group chat`
   const groupNameTitle = l`Group name`
@@ -313,6 +331,12 @@ export function InitiateChatFlow({
       item.type === 'profile' && checker(item.profile) ? 0 : 1
     const compareByMessageDeclaration = (a: Item, b: Item) =>
       messageDeclarationRank(a) - messageDeclarationRank(b)
+    const placeholders: Item[] = Array(10)
+      .fill(0)
+      .map((__, i) => ({
+        type: 'placeholder',
+        key: i + '',
+      }))
 
     if (isError) {
       _items.push({
@@ -332,28 +356,34 @@ export function InitiateChatFlow({
         message: l`New group chat with:`,
       })
     } else if (searchText.length) {
-      if (results?.length) {
-        for (const profile of results) {
-          if (profile.did === currentAccount?.did) continue
-          _items.push({
-            type: 'profile',
-            key: profile.did,
-            profile,
-          })
+      if (isSearchPending) {
+        _items.push(...placeholders)
+      } else {
+        if (results?.length) {
+          for (const profile of results) {
+            if (profile.did === currentAccount?.did) continue
+            _items.push({
+              type: 'profile',
+              key: profile.did,
+              profile,
+            })
+          }
+
+          if (sortByMessageDeclaration) {
+            _items = _items.sort(compareByMessageDeclaration)
+          }
         }
 
-        if (sortByMessageDeclaration) {
-          _items = _items.sort(compareByMessageDeclaration)
-        }
+        // Group chats named like the search go first, before the people
+        _items.unshift(
+          ...matchingGroups.map(convo => ({
+            type: 'existingChat' as const,
+            key: convo.view.id,
+            convo,
+          })),
+        )
       }
     } else {
-      const placeholders: Item[] = Array(10)
-        .fill(0)
-        .map((__, i) => ({
-          type: 'placeholder',
-          key: i + '',
-        }))
-
       if (
         chatState === ChatState.NEW_CHAT &&
         showRecentConvos &&
@@ -463,6 +493,8 @@ export function InitiateChatFlow({
     aa.flags.groupChatDisabled,
     showRecentConvos,
     sortByMessageDeclaration,
+    matchingGroups,
+    isSearchPending,
   ])
 
   if (searchText && !isFetching && !items.length && !isError) {
@@ -997,11 +1029,12 @@ function ExistingChatCard({
           ]}>
           <ProfileCard.Header>
             {convo.kind === 'group' ? (
-              <AvatarBubbles profiles={convo.members} size={40} />
+              <AvatarBubbles profiles={convo.members} size={44} />
             ) : (
               <ProfileCard.Avatar
                 profile={convo.primaryMember}
                 moderationOpts={moderationOpts}
+                size={44}
                 disabledPreview
               />
             )}
@@ -1135,8 +1168,15 @@ function GroupChatMemberProfileCard({
   moderationOpts: ModerationOpts
 }) {
   const t = useTheme()
+  const {t: l} = useLingui()
   const enabled = canBeAddedToGroup(profile)
   const handle = sanitizeHandle(profile.handle, '@')
+  const disabledReason =
+    profile.viewer?.blocking || profile.viewer?.blockingByList
+      ? l`You have blocked this account and can’t add them.`
+      : profile.viewer?.blockedBy
+        ? l`This account has blocked you and can’t be added.`
+        : l`${handle} can’t be added`
 
   return (
     <View style={[a.flex_1, a.py_sm, a.px_lg, t.atoms.bg]}>
@@ -1155,7 +1195,7 @@ function GroupChatMemberProfileCard({
             <Text
               style={[a.leading_snug, t.atoms.text_contrast_high]}
               numberOfLines={2}>
-              <Trans>{handle} can’t be added</Trans>
+              {disabledReason}
             </Text>
           )}
         </View>

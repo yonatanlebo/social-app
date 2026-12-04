@@ -38,6 +38,11 @@ export function TrendingTopicsWidgetSync() {
   const languagePrefs = useLanguagePrefs()
   const copy = {
     emptyMessage: l`No trending topics are available right now.`,
+    shortTitle: l({
+      message: 'Trending',
+      comment:
+        'Header of the small Trending Topics home screen widget, next to the Bluesky logo. Keep it short.',
+    }),
     title: l`Trending on Bluesky`,
   }
 
@@ -49,9 +54,14 @@ export function TrendingTopicsWidgetSync() {
         const isInstalled = await WidgetInfo.isInstalled('TrendingTopicsWidget')
         if (cancelled) return
         setIsWidgetInstalled(isInstalled)
-        if (isInstalled && !device.get(['trendingWidgetInstalled'])) {
-          device.set(['trendingWidgetInstalled'], true)
-          ax.metric('trendingWidget:installed', {})
+        const wasInstalled = device.get(['trendingWidgetInstalled']) ?? false
+        if (isInstalled !== wasInstalled) {
+          device.set(['trendingWidgetInstalled'], isInstalled)
+          if (isInstalled) {
+            ax.metric('trendingWidget:installed', {})
+          } else {
+            ax.metric('trendingWidget:uninstalled', {})
+          }
         }
       } catch (error) {
         logger.error(
